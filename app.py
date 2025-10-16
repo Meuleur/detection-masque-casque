@@ -1,10 +1,10 @@
 # app.py
 # Détection simple (Masque / Casque) : CLIP zéro-shot + (option) YOLOv8n -> crop tête -> CLIP
-# - Upload image, prédiction, feedback, log CSV, simulation d'heure
+# - Upload image, prédiction, feedback, log CSV
 # - Casque : YOLO(person) -> crops tête -> CLIP (court-circuit si "casque" fort)
 
 import os
-from datetime import datetime, date, time as dtime, timedelta
+from datetime import datetime
 
 import streamlit as st
 from PIL import Image
@@ -13,6 +13,41 @@ from transformers import pipeline
 # ----------------------------
 # Config & utils
 # ----------------------------
+LOG_PATH = "predictions_log.csv"
+
+
+def ensure_log_header():
+    if not os.path.exists(LOG_PATH):
+        with open(LOG_PATH, "w", encoding="utf-8") as f:
+            f.write(
+                "real_ts,task,image_name,predicted,confidence,used_yolo,"
+                "conf_threshold,margin_pct,pos_score,neg_score,feedback,note\n"
+            )
+
+
+def log_prediction_row(
+    *,
+    task,
+    image_name,
+    predicted,
+    confidence,
+    used_yolo,
+    conf_threshold,
+    margin_pct,
+    pos_score,
+    neg_score,
+    feedback,
+    note,
+):
+    ensure_log_header()
+    now = datetime.now().isoformat(timespec="seconds")
+    safe_note = (note or "").replace("\n", " ").replace(",", " ")
+    with open(LOG_PATH, "a", encoding="utf-8") as f:
+        f.write(
+            f"{now},{task},{image_name},{predicted},{confidence:.4f},{int(used_yolo)},"
+            f"{conf_threshold},{margin_pct},{pos_score:.4f},{neg_score:.4f},{feedback},{safe_note}\n"
+        )
+
 
 @st.cache_resource(show_spinner=False)
 def get_zero_shot_pipeline():
@@ -20,9 +55,8 @@ def get_zero_shot_pipeline():
     return pipeline(
         "zero-shot-image-classification",
         model="openai/clip-vit-base-patch32",
-        device="cpu"
+        device="cpu",
     )
-
 
 
 # ----------------------------
@@ -31,6 +65,7 @@ def get_zero_shot_pipeline():
 def load_yolo(model_path: str | None):
     try:
         from ultralytics import YOLO
+
         if model_path and os.path.exists(model_path):
             return YOLO(model_path)
         # fallback : modèle générique COCO (person = classe 0)
@@ -38,6 +73,7 @@ def load_yolo(model_path: str | None):
     except Exception as e:
         print("⚠️ YOLO not loaded:", e)
         return None
+
 
 def head_crop_from_box(img: Image.Image, xyxy):
     # crop le haut (50%) d'une bbox
@@ -50,6 +86,7 @@ def head_crop_from_box(img: Image.Image, xyxy):
     cy = y1 + int(0.5 * (y2 - y1))
     return img.crop((x1, y1, x2, cy))
 
+
 def yolo_person_then_clip_helmet(img: Image.Image, clf, yolo, helmet_threshold=0.75):
     """
     YOLOv8n détecte les personnes (classe 0), on crop le haut (tête),
@@ -59,7 +96,7 @@ def yolo_person_then_clip_helmet(img: Image.Image, clf, yolo, helmet_threshold=0
     if yolo is None:
         return False, 0.0
 
-    res = yolo.predict(img, imgsz=640, conf=0.4, classes=[0], verbose=False)  # classe 0 = person
+    res = yolo.predict(img, imgsz=640, conf=0.4, classes=[0], verbose=False)  # person
     boxes = getattr(res[0], "boxes", None)
     if boxes is None or len(boxes) == 0:
         return False, 0.0
@@ -79,7 +116,6 @@ def yolo_person_then_clip_helmet(img: Image.Image, clf, yolo, helmet_threshold=0
         if head is None:
             continue
         out = clf(head, candidate_labels=labels)
-        # score 'helmet' = premier label
         score = 0.0
         for o in out:
             if o["label"] == labels[0]:
@@ -89,12 +125,17 @@ def yolo_person_then_clip_helmet(img: Image.Image, clf, yolo, helmet_threshold=0
 
     return (best >= helmet_threshold), best
 
+
 # ----------------------------
 # UI
 # ----------------------------
-st.set_page_config(page_title="Détection simple – Masque/Casque", page_icon="🖼️", layout="centered")
+st.set_page_config(
+    page_title="Détection simple – Masque/Casque", page_icon="🖼️", layout="centered"
+)
 st.title("🖼️ Détection simple sur image")
-st.caption("Zéro-shot CLIP pour **Masque**. Pour **Casque** : YOLO(person) → crop tête → CLIP. Feedback + log CSV + simulation d'horaires.")
+st.caption(
+    "Zéro-shot CLIP pour **Masque**. Pour **Casque** : YOLO(person) → crop tête → CLIP. Feedback + log CSV."
+)
 
 with st.sidebar:
     st.header("⚙️ Paramètres")
@@ -104,20 +145,21 @@ with st.sidebar:
     conf_threshold = st.slider("Seuil de confiance (%)", 50, 99, 80)
     margin_pct = st.slider("Marge minimale entre classes (%)", 0, 40, 10)
 
-
     st.markdown("---")
     st.markdown("**YOLO optionnel**")
-    yolo_path_ui = st.text_input("Chemin poids YOLO (.pt) (laisser vide pour yolov8n.pt)", value="")
+    yolo_path_ui = st.text_input(
+        "Chemin poids YOLO (.pt) (laisser vide pour yolov8n.pt)", value=""
+    )
     st.markdown("---")
-                
+
 uploaded = st.file_uploader("Uploader une image (JPG/PNG)", type=["jpg", "jpeg", "png"])
 colL, colR = st.columns([1, 1])
 
 if uploaded:
     image = Image.open(uploaded).convert("RGB")
-    colL.image(image, caption=f"Aperçu – {uploaded.name}", use_container_width=True)
+    colL.image(image, caption=f"Aperçu – {uploaded.name}", width="stretch")
 
-    run = colR.button("🔎 Lancer la prédiction", use_container_width=True)
+    run = colR.button("🔎 Lancer la prédiction", width="stretch")
 
     if run:
         clf = get_zero_shot_pipeline()
@@ -142,7 +184,7 @@ if uploaded:
                 "a person without any safety helmet or hard hat visible",
                 "a person wearing a baseball cap or beanie without any safety helmet",
                 "a portrait with hair visible and no helmet or hard hat",
-                "a motorcycle rider wearing a full-face helmet with visor down"
+                "a motorcycle rider wearing a full-face helmet with visor down",
             ]
             mapping = {
                 "an industrial worker wearing a certified safety helmet hard hat with chin strap": "casque",
@@ -183,7 +225,9 @@ if uploaded:
         # 4) Casque : tentative YOLO(person) -> crop tête -> CLIP
         used_yolo = False
         if task == "Casque" and yolo is not None:
-            is_helmet, yolo_conf = yolo_person_then_clip_helmet(image, clf, yolo, helmet_threshold=0.75)
+            is_helmet, yolo_conf = yolo_person_then_clip_helmet(
+                image, clf, yolo, helmet_threshold=0.75
+            )
             if is_helmet:
                 predicted, score = "casque", yolo_conf
                 used_yolo = True
@@ -210,47 +254,60 @@ if uploaded:
         for k in sorted(scores.keys()):
             st.write(f"- **{k}** : {scores[k]*100:.1f}%")
 
-        # 7) Log + feedback + horodatage simulé
-        
+        # 7) Mémoriser la prédiction pour le feedback (persistant entre reruns)
+        st.session_state["last_pred"] = {
+            "task": task,
+            "image_name": uploaded.name if uploaded else "",
+            "predicted": predicted,
+            "confidence": float(score),
+            "used_yolo": bool(used_yolo),
+            "conf_threshold": int(conf_threshold),
+            "margin_pct": int(margin_pct),
+            "pos_score": float(pos_score),
+            "neg_score": float(neg_score),
+        }
 
-        st.markdown("---")
-        st.markdown("### 🗳️ Feedback utilisateur")
-        c1, c2 = st.columns([1, 1])
-        with c1:
-            good = st.button("✅ Correct")
-        with c2:
-            bad = st.button("❌ Incorrect")
-        note = st.text_input("Commentaire (optionnel)")
+# ✅ 8) Feedback : en dehors de `if run:` pour survivre au rerun du clic
+st.markdown("---")
+st.markdown("### 🗳️ Feedback utilisateur")
+c1, c2 = st.columns([1, 1])
+with c1:
+    good = st.button("✅ Correct", width="stretch")
+with c2:
+    bad = st.button("❌ Incorrect", width="stretch")
+note = st.text_input("Commentaire (optionnel)")
 
-        feedback_val = "correct" if good else "incorrect" if bad else ""
-        
+if good or bad:
+    lp = st.session_state.get("last_pred")
+    if not lp:
+        st.error("Aucune prédiction en mémoire. Lance d'abord une prédiction.")
+    else:
+        fb = "correct" if good else "incorrect"
+        log_prediction_row(
+            task=lp["task"],
+            image_name=lp["image_name"],
+            predicted=lp["predicted"],
+            confidence=lp["confidence"],
+            used_yolo=lp["used_yolo"],
+            conf_threshold=lp["conf_threshold"],
+            margin_pct=lp["margin_pct"],
+            pos_score=lp["pos_score"],
+            neg_score=lp["neg_score"],
+            feedback=fb,
+            note=note,
+        )
+        st.success("Merci ! Feedback enregistré dans predictions_log.csv ✅")
+        with open(LOG_PATH, "rb") as f:
+            st.download_button(
+                "⬇️ Télécharger le CSV",
+                data=f.read(),
+                file_name="predictions_log.csv",
+                mime="text/csv",
+            )
 
-else:
+# Message d’accueil si aucune image
+if not uploaded:
     st.info("Charge une image pour commencer.")
 
 st.markdown("---")
-st.caption("Tech: Streamlit · Transformers (CLIP) · YOLOv8n (person) · Journal CSV avec horodatage simulé/réel.")
-
-with st.expander("ℹ️ Aide – Lancer en local"):
-    st.markdown(
-        """
-        **Prérequis**
-        ```bash
-        python -m venv .venv && source .venv/bin/activate  # Windows: .venv\\Scripts\\activate
-        pip install --upgrade pip
-        pip install streamlit pillow transformers ultralytics
-        # torch CPU si besoin :
-        pip install torch torchvision torchaudio --extra-index-url https://download.pytorch.org/whl/cpu
-        ```
-
-        **Lancer l'app**
-        ```bash
-        streamlit run app.py
-        ```
-
-        **Notes**
-        - Par défaut, YOLOv8n (COCO) est utilisé pour détecter les personnes, puis CLIP classe la tête (helmet/no helmet).
-        - Pour tester un autre poids YOLO (.pt), indique le chemin dans la sidebar.
-        - Les images restent en local; seul le téléchargement initial des modèles a lieu.
-        """
-    )
+st.caption("Tech: Streamlit · Transformers (CLIP) · YOLOv8n (person) · Journal CSV.")

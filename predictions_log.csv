@@ -1,0 +1,9 @@
+real_ts,task,image_name,predicted,confidence,used_yolo,conf_threshold,margin_pct,pos_score,neg_score,feedback,note
+2025-10-16T17:27:54,Masque,PHO44_97_30.jpg,masque,0.8136,0,80,10,0.8136,0.1864,correct,
+2025-10-16T17:28:19,Casque,istockphoto-1455890574-612x612.jpg,casque,0.8352,0,80,10,0.8352,0.0785,correct,
+2025-10-16T17:39:33,Masque,PHO44_97_30.jpg,masque,0.8136,0,69,10,0.8136,0.1864,correct,
+2025-10-16T17:40:03,Casque,istockphoto-1455890574-612x612.jpg,casque,0.8352,0,69,10,0.8352,0.0785,correct,
+2025-10-16T17:44:18,Masque,PHO44_97_30.jpg,masque,0.8136,0,69,10,0.8136,0.1864,correct,
+2025-10-16T17:44:56,Casque,istockphoto-1455890574-612x612.jpg,casque,0.8352,0,69,10,0.8352,0.0785,correct,
+2025-10-16T17:51:25,Masque,PHO44_97_30.jpg,masque,0.8136,0,69,10,0.8136,0.1864,correct,
+2025-10-16T17:52:04,Casque,istockphoto-1455890574-612x612.jpg,casque,0.8352,0,69,10,0.8352,0.0785,correct,
